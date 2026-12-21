@@ -89,6 +89,12 @@
                     0 casas
                 </div>
             </div>
+            <div class="mt-2 flex items-center justify-end">
+                <span id="cloudStatus" class="text-[11px] font-semibold text-emerald-100 flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-amber-300 animate-pulse"></span>
+                    Conectando à nuvem...
+                </span>
+            </div>
         </div>
     </header>
 
@@ -271,6 +277,31 @@
         </div>
     </div>
 
+    <!-- Modal de Detalhes da Casa (Vistoria e Contrato) -->
+    <div id="houseDetailModal" class="fixed inset-0 z-40 hidden bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center animate-fade-in">
+        <div class="bg-white w-full max-w-lg max-h-[92vh] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-slide-up">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3 bg-slate-50">
+                <div class="min-w-0">
+                    <h2 id="detailHouseName" class="text-xl font-extrabold text-slate-900 truncate">Casa</h2>
+                    <p id="detailHouseAddress" class="text-xs text-slate-600 mt-0.5 flex items-center gap-1">
+                        <i data-lucide="map-pin" class="w-3.5 h-3.5 text-emerald-600 shrink-0"></i>
+                        <span id="detailHouseAddressText" class="truncate"></span>
+                    </p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button id="detailEditHouseBtn" class="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1 transition">
+                        <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                        Editar
+                    </button>
+                    <button id="closeHouseDetailBtn" class="p-2 rounded-full hover:bg-slate-200 text-slate-600 transition" aria-label="Fechar">
+                        <i data-lucide="x" class="w-6 h-6"></i>
+                    </button>
+                </div>
+            </div>
+            <div id="houseDetailBody" class="p-5 overflow-y-auto space-y-5"></div>
+        </div>
+    </div>
+
     <!-- Visualizador de Foto -->
     <div id="photoViewerModal" class="fixed inset-0 z-50 hidden bg-black/95 flex flex-col animate-fade-in">
         <div class="flex items-center justify-between px-4 py-4 text-white">
@@ -318,7 +349,7 @@
             <div class="w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto mb-3">
                 <i data-lucide="lock" class="w-7 h-7"></i>
             </div>
-            <h3 class="text-xl font-extrabold text-slate-900 mb-1">Área Financeira</h3>
+            <h3 class="text-xl font-extrabold text-slate-900 mb-1">Área da Tia</h3>
             <p class="text-sm text-slate-500 mb-4">Digite a senha para abrir a planilha de pagamentos.</p>
             <form id="pinForm" class="space-y-3">
                 <input
@@ -392,7 +423,7 @@
                 <div class="pt-4 border-t border-slate-200">
                     <button id="changePinBtn" class="w-full py-3 rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-bold flex items-center justify-center gap-2 transition">
                         <i data-lucide="key-round" class="w-4 h-4"></i>
-                        Alterar Senha 
+                        Alterar Senha da Área da Tia
                     </button>
                 </div>
             </div>
@@ -403,7 +434,7 @@
     <div id="changePinModal" class="fixed inset-0 z-50 hidden bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
         <div class="bg-white w-full max-w-xs rounded-3xl p-6 shadow-2xl animate-slide-up">
             <h3 class="text-lg font-extrabold text-slate-900 mb-1">Nova Senha</h3>
-            <p class="text-xs text-slate-500 mb-4">Escolha uma senha fácil de lembrar para a Área.</p>
+            <p class="text-xs text-slate-500 mb-4">Escolha uma senha fácil de lembrar para a Área da Tia.</p>
             <form id="changePinForm" class="space-y-3">
                 <input
                     type="password"
@@ -431,10 +462,22 @@
     <input type="file" id="galleryInput" accept="image/*" multiple class="hidden">
     <input type="file" id="contractInput" accept=".pdf,image/*" class="hidden">
 
-    <script>
-        const STORAGE_KEY = 'casas_dinalva_dados_v1';
-        const PAYMENTS_STORAGE_KEY = 'casas_dinalva_pagamentos_v1';
-        const PIN_STORAGE_KEY = 'casas_dinalva_pin_v1';
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'casas-dinalva-app';
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let adminPin = '1234';
+
+        function setCloudStatus(text, colorClass = 'bg-emerald-400') {
+            const el = document.getElementById('cloudStatus');
+            if (!el) return;
+            el.innerHTML = `<span class="w-2 h-2 rounded-full ${colorClass}"></span>${text}`;
+        }
 
         const DEFAULT_HOUSES = [
             {
@@ -469,28 +512,123 @@
         selectedMonthDate.setDate(1);
         let activeHouseIdForUpload = null;
         let currentViewingPhoto = { houseId: null, photoId: null };
+        let activeDetailHouseId = null;
         let confirmCallback = null;
         let toastTimeout = null;
 
-        function loadPayments() {
+        async function initCloud() {
             try {
-                const raw = localStorage.getItem(PAYMENTS_STORAGE_KEY);
-                if (raw) paymentsData = JSON.parse(raw) || {};
-            } catch (e) {
-                paymentsData = {};
+                if (typeof __firebase_config === 'undefined') {
+                    setCloudStatus('Modo local (sem chave da nuvem)', 'bg-amber-400');
+                    houses = JSON.parse(JSON.stringify(DEFAULT_HOUSES));
+                    renderHouses();
+                    return;
+                }
+                const firebaseConfig = JSON.parse(__firebase_config);
+                const app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                currentUser = auth.currentUser;
+                if (!currentUser) return;
+
+                setCloudStatus('Sincronizado na nuvem', 'bg-emerald-400');
+
+                // Escuta em tempo real as casas cadastradas
+                const housesCol = collection(db, 'artifacts', appId, 'public', 'data', 'houses');
+                onSnapshot(housesCol, (snapshot) => {
+                    const loaded = [];
+                    snapshot.forEach((docSnap) => {
+                        loaded.push({ id: docSnap.id, ...docSnap.data() });
+                    });
+                    if (loaded.length === 0 && !snapshot.metadata.fromCache) {
+                        houses = JSON.parse(JSON.stringify(DEFAULT_HOUSES));
+                    } else {
+                        loaded.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                        houses = loaded;
+                    }
+                    renderHouses();
+                    if (!document.getElementById('adminSheetModal').classList.contains('hidden')) {
+                        renderPaymentsSheet();
+                    }
+                    if (activeDetailHouseId && !document.getElementById('houseDetailModal').classList.contains('hidden')) {
+                        renderHouseDetail(activeDetailHouseId);
+                    }
+                }, (error) => {
+                    console.error('Erro ao sincronizar pagamentos:', error);
+                });
+
+                // Escuta em tempo real a senha da Área da Tia
+                const configDoc = doc(db, 'artifacts', appId, 'public', 'data', 'config', 'admin');
+                onSnapshot(configDoc, (docSnap) => {
+                    if (docSnap.exists() && docSnap.data().pin) {
+                        adminPin = String(docSnap.data().pin);
+                    }
+                }, (error) => {
+                    console.error('Erro ao sincronizar senha:', error);
+                });
+            } catch (err) {
+                console.error('Falha ao conectar na nuvem:', err);
+                setCloudStatus('Sem conexão com a nuvem', 'bg-red-400');
             }
         }
 
-        function savePayments() {
+        async function saveHouseToCloud(house) {
+            if (!db || !currentUser) return false;
             try {
-                localStorage.setItem(PAYMENTS_STORAGE_KEY, JSON.stringify(paymentsData));
+                const ref = doc(db, 'artifacts', appId, 'public', 'data', 'houses', house.id);
+                await setDoc(ref, house);
+                return true;
             } catch (e) {
-                showToast('Erro ao salvar pagamentos', true);
+                console.error('Erro ao salvar casa na nuvem:', e);
+                showToast('Erro ao salvar na nuvem', true);
+                return false;
+            }
+        }
+
+        async function deleteHouseFromCloud(houseId) {
+            if (!db || !currentUser) return false;
+            try {
+                const ref = doc(db, 'artifacts', appId, 'public', 'data', 'houses', houseId);
+                await deleteDoc(ref);
+                return true;
+            } catch (e) {
+                console.error('Erro ao excluir casa:', e);
+                showToast('Erro ao excluir na nuvem', true);
+                return false;
+            }
+        }
+
+        async function saveMonthPaymentsToCloud(monthKey, monthData) {
+            if (!db || !currentUser) return;
+            try {
+                const ref = doc(db, 'artifacts', appId, 'public', 'data', 'payments', monthKey);
+                await setDoc(ref, monthData);
+            } catch (e) {
+                console.error('Erro ao salvar pagamentos:', e);
+                showToast('Erro ao salvar pagamento na nuvem', true);
+            }
+        }
+
+        async function savePinToCloud(newPin) {
+            adminPin = newPin;
+            if (!db || !currentUser) return;
+            try {
+                const ref = doc(db, 'artifacts', appId, 'public', 'data', 'config', 'admin');
+                await setDoc(ref, { pin: newPin });
+            } catch (e) {
+                console.error('Erro ao salvar senha:', e);
+                showToast('Erro ao atualizar senha', true);
             }
         }
 
         function getAdminPin() {
-            return localStorage.getItem(PIN_STORAGE_KEY) || '1234';
+            return adminPin;
         }
 
         function getMonthKey(dateObj) {
@@ -502,34 +640,6 @@
         function formatBRL(value) {
             const num = Number(value) || 0;
             return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-        }
-
-        function loadHouses() {
-            try {
-                const raw = localStorage.getItem(STORAGE_KEY);
-                if (raw) {
-                    const parsed = JSON.parse(raw);
-                    if (Array.isArray(parsed)) {
-                        houses = parsed;
-                        return;
-                    }
-                }
-            } catch (e) {
-                console.error('Erro ao carregar dados do localStorage:', e);
-            }
-            houses = JSON.parse(JSON.stringify(DEFAULT_HOUSES));
-            saveHouses();
-        }
-
-        function saveHouses() {
-            try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(houses));
-                return true;
-            } catch (e) {
-                console.error('Limite de armazenamento atingido:', e);
-                showToast('Memória do navegador cheia! Remova algumas fotos antigas ou use arquivos menores.', true);
-                return false;
-            }
         }
 
         function showToast(message, isError = false) {
@@ -603,7 +713,7 @@
             document.body.removeChild(textArea);
         }
 
-        function compressImageFile(file, maxWidth = 960, quality = 0.72) {
+        function compressImageFile(file, maxWidth = 800, quality = 0.65) {
             return new Promise((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onerror = () => reject(new Error('Erro ao ler imagem'));
@@ -647,6 +757,18 @@
                 .replace(/'/g, '&#039;');
         }
 
+        // Torna funções globais para os handlers inline do HTML
+        window.copyToClipboard = copyToClipboard;
+        window.openPhotoViewer = openPhotoViewer;
+        window.openContractViewer = openContractViewer;
+        window.triggerContractUpload = triggerContractUpload;
+        window.confirmRemoveContract = confirmRemoveContract;
+        window.openEditHouseModal = openEditHouseModal;
+        window.triggerCameraUpload = triggerCameraUpload;
+        window.triggerGalleryUpload = triggerGalleryUpload;
+        window.toggleHousePayment = toggleHousePayment;
+        window.openHouseDetailModal = openHouseDetailModal;
+
         function renderHouses() {
             const query = document.getElementById('searchInput').value.trim().toLowerCase();
             const listEl = document.getElementById('housesList');
@@ -675,64 +797,14 @@
             emptyEl.classList.add('hidden');
 
             listEl.innerHTML = filtered.map(house => {
-                const photosHTML = (house.photos || []).map(photo => `
-                    <div class="relative shrink-0 w-24 h-24 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 group">
-                        <img
-                            src="${photo.data}"
-                            alt="Foto de vistoria"
-                            class="w-full h-full object-cover cursor-pointer"
-                            onclick="openPhotoViewer('${house.id}', '${photo.id}')"
-                        >
-                        <span class="absolute bottom-0 inset-x-0 bg-black/65 text-white text-[10px] font-semibold text-center py-0.5 leading-tight pointer-events-none">
-                            ${escapeHtml(photo.date)}
-                        </span>
-                    </div>
-                `).join('');
-
-                const contractHTML = house.contract ? `
-                    <div class="flex flex-col gap-2">
-                        <div class="flex items-center gap-2.5 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
-                            <div class="w-10 h-10 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                                <i data-lucide="file-text" class="w-5 h-5"></i>
-                            </div>
-                            <div class="min-w-0 flex-1">
-                                <p class="text-xs text-emerald-700 font-semibold uppercase">Anexado</p>
-                                <p class="text-sm font-bold text-slate-800 truncate">${escapeHtml(house.contract.name)}</p>
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-3 gap-2">
-                            <button
-                                onclick="openContractViewer('${house.id}')"
-                                class="col-span-1 py-2.5 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center gap-1 transition"
-                            >
-                                <i data-lucide="eye" class="w-4 h-4"></i> Abrir
-                            </button>
-                            <button
-                                onclick="triggerContractUpload('${house.id}')"
-                                class="col-span-1 py-2.5 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold flex items-center justify-center gap-1 transition"
-                            >
-                                <i data-lucide="refresh-cw" class="w-4 h-4"></i> Trocar
-                            </button>
-                            <button
-                                onclick="confirmRemoveContract('${house.id}')"
-                                class="col-span-1 py-2.5 px-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-sm font-bold flex items-center justify-center gap-1 transition"
-                            >
-                                <i data-lucide="trash-2" class="w-4 h-4"></i> Remover
-                            </button>
-                        </div>
-                    </div>
-                ` : `
-                    <button
-                        onclick="triggerContractUpload('${house.id}')"
-                        class="w-full py-3.5 px-4 rounded-xl border-2 border-dashed border-slate-300 hover:border-emerald-500 hover:bg-emerald-50/50 text-slate-600 hover:text-emerald-700 font-bold text-sm flex items-center justify-center gap-2 transition"
-                    >
-                        <i data-lucide="paperclip" class="w-5 h-5"></i>
-                        Anexar Contrato (PDF ou Foto)
-                    </button>
-                `;
+                const photosCount = (house.photos || []).length;
+                const hasContract = !!house.contract;
 
                 return `
-                <article class="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+                <article
+                    onclick="openHouseDetailModal('${house.id}')"
+                    class="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden cursor-pointer active:scale-[0.99] transition hover:border-emerald-300"
+                >
                     <div class="p-4 pb-3 border-b border-slate-100 flex items-start justify-between gap-3">
                         <div class="min-w-0">
                             <h2 class="text-xl font-extrabold text-slate-900 leading-snug">
@@ -744,7 +816,7 @@
                             </p>
                         </div>
                         <button
-                            onclick="openEditHouseModal('${house.id}')"
+                            onclick="event.stopPropagation(); openEditHouseModal('${house.id}')"
                             class="shrink-0 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold flex items-center gap-1.5 transition"
                             aria-label="Editar casa"
                         >
@@ -753,7 +825,7 @@
                         </button>
                     </div>
 
-                    <div class="p-4 space-y-4">
+                    <div class="p-4 space-y-3">
                         <div class="space-y-2.5">
                             <div class="flex items-center justify-between gap-2 bg-sky-50 border border-sky-100 rounded-2xl p-3">
                                 <div class="min-w-0">
@@ -766,7 +838,7 @@
                                 </div>
                                 <button
                                     data-copy="${escapeHtml(house.waterUC || '')}"
-                                    onclick="copyToClipboard(this.getAttribute('data-copy'), this)"
+                                    onclick="event.stopPropagation(); copyToClipboard(this.getAttribute('data-copy'), this)"
                                     class="shrink-0 px-4 py-2.5 rounded-xl bg-white border border-sky-200 text-sky-800 hover:bg-sky-100 font-bold text-sm flex items-center gap-1.5 shadow-xs transition"
                                 >
                                     <i data-lucide="copy" class="w-4 h-4"></i>
@@ -785,7 +857,7 @@
                                 </div>
                                 <button
                                     data-copy="${escapeHtml(house.energyUC || '')}"
-                                    onclick="copyToClipboard(this.getAttribute('data-copy'), this)"
+                                    onclick="event.stopPropagation(); copyToClipboard(this.getAttribute('data-copy'), this)"
                                     class="shrink-0 px-4 py-2.5 rounded-xl bg-white border border-amber-200 text-amber-800 hover:bg-amber-100 font-bold text-sm flex items-center gap-1.5 shadow-xs transition"
                                 >
                                     <i data-lucide="copy" class="w-4 h-4"></i>
@@ -803,56 +875,158 @@
                         </div>
                         ` : ''}
 
-                        <div>
-                            <div class="flex items-center justify-between mb-2">
-                                <h3 class="text-sm font-extrabold text-slate-800 flex items-center gap-1.5">
-                                    <i data-lucide="camera" class="w-4 h-4 text-slate-600"></i>
-                                    Vistoria Inicial (Fotos Antes)
-                                </h3>
-                                <span class="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                                    ${(house.photos || []).length} ${(house.photos || []).length === 1 ? 'foto' : 'fotos'}
+                        <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-500">
+                            <div class="flex items-center gap-3">
+                                <span class="flex items-center gap-1">
+                                    <i data-lucide="camera" class="w-3.5 h-3.5 text-slate-400"></i>
+                                    ${photosCount} ${photosCount === 1 ? 'foto' : 'fotos'}
+                                </span>
+                                <span class="flex items-center gap-1 ${hasContract ? 'text-emerald-600' : 'text-slate-400'}">
+                                    <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+                                    ${hasContract ? 'Contrato anexado' : 'Sem contrato'}
                                 </span>
                             </div>
-
-                            <div class="grid grid-cols-2 gap-2 mb-2.5">
-                                <button
-                                    onclick="triggerCameraUpload('${house.id}')"
-                                    class="py-3 px-3 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm transition"
-                                >
-                                    <i data-lucide="camera" class="w-4 h-4"></i>
-                                    Tirar Foto
-                                </button>
-                                <button
-                                    onclick="triggerGalleryUpload('${house.id}')"
-                                    class="py-3 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm flex items-center justify-center gap-1.5 border border-slate-200 transition"
-                                >
-                                    <i data-lucide="image" class="w-4 h-4"></i>
-                                    Da Galeria
-                                </button>
-                            </div>
-
-                            ${(house.photos && house.photos.length > 0) ? `
-                                <div class="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
-                                    ${photosHTML}
-                                </div>
-                            ` : `
-                                <p class="text-xs text-slate-400 italic text-center py-2 bg-slate-50 rounded-xl border border-slate-100">
-                                    Nenhuma foto de vistoria salva ainda.
-                                </p>
-                            `}
-                        </div>
-
-                        <div class="pt-1 border-t border-slate-100">
-                            <h3 class="text-sm font-extrabold text-slate-800 flex items-center gap-1.5 mb-2">
-                                <i data-lucide="file-signature" class="w-4 h-4 text-slate-600"></i>
-                                Contrato de Locação
-                            </h3>
-                            ${contractHTML}
+                            <span class="text-emerald-700 flex items-center gap-0.5">
+                                Ver detalhes
+                                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                            </span>
                         </div>
                     </div>
                 </article>
                 `;
             }).join('');
+
+            lucide.createIcons();
+        }
+
+        function openHouseDetailModal(houseId) {
+            const house = houses.find(h => h.id === houseId);
+            if (!house) return;
+            activeDetailHouseId = houseId;
+            renderHouseDetail(houseId);
+            document.getElementById('houseDetailModal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeHouseDetailModal() {
+            document.getElementById('houseDetailModal').classList.add('hidden');
+            activeDetailHouseId = null;
+        }
+
+        function renderHouseDetail(houseId) {
+            const house = houses.find(h => h.id === houseId);
+            if (!house) {
+                closeHouseDetailModal();
+                return;
+            }
+
+            document.getElementById('detailHouseName').textContent = house.name;
+            document.getElementById('detailHouseAddressText').textContent = house.address;
+
+            const photosHTML = (house.photos || []).map(photo => `
+                <div class="relative shrink-0 w-24 h-24 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 group">
+                    <img
+                        src="${photo.data}"
+                        alt="Foto de vistoria"
+                        class="w-full h-full object-cover cursor-pointer"
+                        onclick="openPhotoViewer('${house.id}', '${photo.id}')"
+                    >
+                    <span class="absolute bottom-0 inset-x-0 bg-black/65 text-white text-[10px] font-semibold text-center py-0.5 leading-tight pointer-events-none">
+                        ${escapeHtml(photo.date)}
+                    </span>
+                </div>
+            `).join('');
+
+            const contractHTML = house.contract ? `
+                <div class="flex flex-col gap-2">
+                    <div class="flex items-center gap-2.5 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+                        <div class="w-10 h-10 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                            <i data-lucide="file-text" class="w-5 h-5"></i>
+                        </div>
+                        <div class="min-w-0 flex-1">
+                            <p class="text-xs text-emerald-700 font-semibold uppercase">Anexado</p>
+                            <p class="text-sm font-bold text-slate-800 truncate">${escapeHtml(house.contract.name)}</p>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button
+                            onclick="openContractViewer('${house.id}')"
+                            class="col-span-1 py-2.5 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center gap-1 transition"
+                        >
+                            <i data-lucide="eye" class="w-4 h-4"></i> Abrir
+                        </button>
+                        <button
+                            onclick="triggerContractUpload('${house.id}')"
+                            class="col-span-1 py-2.5 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold flex items-center justify-center gap-1 transition"
+                        >
+                            <i data-lucide="refresh-cw" class="w-4 h-4"></i> Trocar
+                        </button>
+                        <button
+                            onclick="confirmRemoveContract('${house.id}')"
+                            class="col-span-1 py-2.5 px-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-sm font-bold flex items-center justify-center gap-1 transition"
+                        >
+                            <i data-lucide="trash-2" class="w-4 h-4"></i> Remover
+                        </button>
+                    </div>
+                </div>
+            ` : `
+                <button
+                    onclick="triggerContractUpload('${house.id}')"
+                    class="w-full py-3.5 px-4 rounded-xl border-2 border-dashed border-slate-300 hover:border-emerald-500 hover:bg-emerald-50/50 text-slate-600 hover:text-emerald-700 font-bold text-sm flex items-center justify-center gap-2 transition"
+                >
+                    <i data-lucide="paperclip" class="w-5 h-5"></i>
+                    Anexar Contrato (PDF ou Foto)
+                </button>
+            `;
+
+            document.getElementById('houseDetailBody').innerHTML = `
+                <div>
+                    <div class="flex items-center justify-between mb-2">
+                        <h3 class="text-sm font-extrabold text-slate-800 flex items-center gap-1.5">
+                            <i data-lucide="camera" class="w-4 h-4 text-slate-600"></i>
+                            Vistoria Inicial (Fotos Antes)
+                        </h3>
+                        <span class="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                            ${(house.photos || []).length} ${(house.photos || []).length === 1 ? 'foto' : 'fotos'}
+                        </span>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 mb-2.5">
+                        <button
+                            onclick="triggerCameraUpload('${house.id}')"
+                            class="py-3 px-3 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm transition"
+                        >
+                            <i data-lucide="camera" class="w-4 h-4"></i>
+                            Tirar Foto
+                        </button>
+                        <button
+                            onclick="triggerGalleryUpload('${house.id}')"
+                            class="py-3 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm flex items-center justify-center gap-1.5 border border-slate-200 transition"
+                        >
+                            <i data-lucide="image" class="w-4 h-4"></i>
+                            Da Galeria
+                        </button>
+                    </div>
+
+                    ${(house.photos && house.photos.length > 0) ? `
+                        <div class="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+                            ${photosHTML}
+                        </div>
+                    ` : `
+                        <p class="text-xs text-slate-400 italic text-center py-3 bg-slate-50 rounded-xl border border-slate-100">
+                            Nenhuma foto de vistoria salva ainda.
+                        </p>
+                    `}
+                </div>
+
+                <div class="pt-4 border-t border-slate-100">
+                    <h3 class="text-sm font-extrabold text-slate-800 flex items-center gap-1.5 mb-2">
+                        <i data-lucide="file-signature" class="w-4 h-4 text-slate-600"></i>
+                        Contrato de Locação
+                    </h3>
+                    ${contractHTML}
+                </div>
+            `;
 
             lucide.createIcons();
         }
@@ -983,7 +1157,7 @@
                 showToast('Pagamento registrado!');
             }
 
-            savePayments();
+            saveMonthPaymentsToCloud(monthKey, paymentsData[monthKey]);
             renderPaymentsSheet();
         }
 
@@ -1030,7 +1204,7 @@
                         date: dateStr
                     };
                     house.photos.unshift(photoObj);
-                    if (!saveHouses()) {
+                    if (!(await saveHouseToCloud(house))) {
                         house.photos.shift();
                         break;
                     }
@@ -1042,6 +1216,7 @@
 
             if (addedCount > 0) {
                 renderHouses();
+                if (activeDetailHouseId === house.id) renderHouseDetail(house.id);
                 showToast(addedCount === 1 ? 'Foto salva na vistoria!' : `${addedCount} fotos salvas!`);
             }
         }
@@ -1051,13 +1226,13 @@
             const house = houses.find(h => h.id === activeHouseIdForUpload);
             if (!house) return;
 
-            if (file.size > 2.5 * 1024 * 1024) {
-                showToast('Arquivo muito grande para salvar no navegador (máx. ~2,5 MB).', true);
+            if (file.size > 700 * 1024) {
+                showToast('Arquivo muito grande para sincronizar (máx. ~700 KB).', true);
                 return;
             }
 
             const reader = new FileReader();
-            reader.onload = (e) => {
+            reader.onload = async (e) => {
                 const previousContract = house.contract;
                 house.contract = {
                     name: file.name,
@@ -1066,11 +1241,12 @@
                     date: formatTodayBR()
                 };
 
-                if (!saveHouses()) {
+                if (!(await saveHouseToCloud(house))) {
                     house.contract = previousContract;
                     return;
                 }
                 renderHouses();
+                if (activeDetailHouseId === house.id) renderHouseDetail(house.id);
                 showToast('Contrato anexado!');
             };
             reader.onerror = () => showToast('Erro ao ler o arquivo do contrato', true);
@@ -1081,12 +1257,13 @@
             openConfirm(
                 'Remover contrato?',
                 'O arquivo anexado será removido desta casa.',
-                () => {
+                async () => {
                     const house = houses.find(h => h.id === houseId);
                     if (house) {
                         house.contract = null;
-                        saveHouses();
+                        await saveHouseToCloud(house);
                         renderHouses();
+                        if (activeDetailHouseId === houseId) renderHouseDetail(houseId);
                         showToast('Contrato removido');
                     }
                 }
@@ -1141,9 +1318,7 @@
         }
 
         document.addEventListener('DOMContentLoaded', () => {
-            loadHouses();
-            loadPayments();
-            renderHouses();
+            initCloud();
 
             document.getElementById('openAdminBtn').addEventListener('click', () => {
                 document.getElementById('pinInput').value = '';
@@ -1183,11 +1358,11 @@
             document.getElementById('cancelChangePinBtn').addEventListener('click', () => {
                 document.getElementById('changePinModal').classList.add('hidden');
             });
-            document.getElementById('changePinForm').addEventListener('submit', (e) => {
+            document.getElementById('changePinForm').addEventListener('submit', async (e) => {
                 e.preventDefault();
                 const newPin = document.getElementById('newPinInput').value.trim();
                 if (!newPin) return;
-                localStorage.setItem(PIN_STORAGE_KEY, newPin);
+                await savePinToCloud(newPin);
                 document.getElementById('changePinModal').classList.add('hidden');
                 showToast('Senha atualizada!');
             });
@@ -1200,8 +1375,15 @@
 
             document.getElementById('openNewHouseBtn').addEventListener('click', openNewHouseModal);
             document.getElementById('closeHouseModalBtn').addEventListener('click', closeHouseModal);
+            document.getElementById('closeHouseDetailBtn').addEventListener('click', closeHouseDetailModal);
+            document.getElementById('detailEditHouseBtn').addEventListener('click', () => {
+                if (activeDetailHouseId) openEditHouseModal(activeDetailHouseId);
+            });
+            document.getElementById('houseDetailModal').addEventListener('click', (e) => {
+                if (e.target.id === 'houseDetailModal') closeHouseDetailModal();
+            });
 
-            document.getElementById('houseForm').addEventListener('submit', (e) => {
+            document.getElementById('houseForm').addEventListener('submit', async (e) => {
                 e.preventDefault();
                 const id = document.getElementById('houseIdInput').value;
                 const name = document.getElementById('houseNameInput').value.trim();
@@ -1224,11 +1406,11 @@
                         house.rentAmount = rentAmount ? Number(rentAmount) : 0;
                         house.dueDay = dueDay ? Number(dueDay) : '';
                         house.obs = obs;
-                        saveHouses();
+                        await saveHouseToCloud(house);
                         showToast('Casa atualizada!');
                     }
                 } else {
-                    houses.unshift({
+                    const newHouse = {
                         id: 'casa-' + Date.now(),
                         name,
                         address,
@@ -1238,9 +1420,11 @@
                         dueDay: dueDay ? Number(dueDay) : '',
                         obs,
                         photos: [],
-                        contract: null
-                    });
-                    saveHouses();
+                        contract: null,
+                        createdAt: Date.now()
+                    };
+                    houses.unshift(newHouse);
+                    await saveHouseToCloud(newHouse);
                     showToast('Nova casa adicionada!');
                 }
 
@@ -1256,10 +1440,11 @@
                 openConfirm(
                     'Excluir esta casa?',
                     `Todos os dados, fotos e contrato de "${house.name}" serão apagados.`,
-                    () => {
+                    async () => {
                         houses = houses.filter(h => h.id !== id);
-                        saveHouses();
+                        await deleteHouseFromCloud(id);
                         closeHouseModal();
+                        if (activeDetailHouseId === id) closeHouseDetailModal();
                         renderHouses();
                         showToast('Casa excluída');
                     }
@@ -1287,13 +1472,14 @@
                 openConfirm(
                     'Remover foto?',
                     'Esta foto de vistoria será apagada da casa.',
-                    () => {
+                    async () => {
                         const house = houses.find(h => h.id === houseId);
                         if (house) {
                             house.photos = (house.photos || []).filter(p => p.id !== photoId);
-                            saveHouses();
+                            await saveHouseToCloud(house);
                             closePhotoViewer();
                             renderHouses();
+                            if (activeDetailHouseId === houseId) renderHouseDetail(houseId);
                             showToast('Foto removida');
                         }
                     }
